@@ -1,6 +1,26 @@
 <template>
   <div class="page-container analysis-page">
-    <h2 class="page-title">睡眠分析</h2>
+    <div class="page-header">
+      <h2 class="page-title">睡眠分析</h2>
+      <el-dropdown @command="handleExport" v-if="report.hasData">
+        <el-button type="primary">
+          <el-icon><Download /></el-icon>
+          导出数据
+        </el-button>
+        <template #dropdown>
+          <el-dropdown-menu>
+            <el-dropdown-item command="json">
+              <el-icon><Document /></el-icon>
+              导出 JSON 格式
+            </el-dropdown-item>
+            <el-dropdown-item command="csv">
+              <el-icon><Grid /></el-icon>
+              导出 CSV 格式
+            </el-dropdown-item>
+          </el-dropdown-menu>
+        </template>
+      </el-dropdown>
+    </div>
     
     <!-- 时间范围选择 -->
     <div class="date-range">
@@ -137,9 +157,11 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted } from 'vue'
-import { getAnalysisReport, getWeekTrend, getMonthTrend, getFactorAnalysis } from '@/api/sleep'
+import { getAnalysisReport, getWeekTrend, getMonthTrend, getFactorAnalysis, getRecordList } from '@/api/sleep'
+import { ElMessage } from 'element-plus'
 import * as echarts from 'echarts'
 import dayjs from 'dayjs'
+import { Download, Document, Grid } from '@element-plus/icons-vue'
 
 const dateRange = ref([
   dayjs().subtract(30, 'day').format('YYYY-MM-DD'),
@@ -424,6 +446,73 @@ function handleResize() {
   factorChart?.resize()
 }
 
+async function handleExport(type) {
+  try {
+    const res = await getRecordList({
+      page: 1,
+      size: 1000,
+      startDate: dateRange.value[0],
+      endDate: dateRange.value[1]
+    })
+    const records = res.data?.records || []
+    
+    if (!records || records.length === 0) {
+      ElMessage.warning('暂无数据可导出')
+      return
+    }
+    
+    const today = dayjs().format('YYYY-MM-DD')
+    
+    if (type === 'json') {
+      exportToJSON(records, today)
+    } else if (type === 'csv') {
+      exportToCSV(records, today)
+    }
+  } catch (error) {
+    console.error('导出失败:', error)
+    ElMessage.error('导出失败，请稍后重试')
+  }
+}
+
+function exportToJSON(records, date) {
+  const data = JSON.stringify(records, null, 2)
+  const blob = new Blob([data], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `睡眠记录_${date}.json`
+  link.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success('JSON 导出成功')
+}
+
+function exportToCSV(records, date) {
+  const headers = ['日期', '入睡时间', '起床时间', '睡眠时长(分钟)', '深睡眠(分钟)', '浅睡眠(分钟)', 'REM睡眠(分钟)', '评分', '睡前活动', '环境温度(℃)', '中断次数']
+  const rows = records.map(record => [
+    record.recordDate || '',
+    record.sleepTime || '',
+    record.wakeTime || '',
+    record.totalDuration || '',
+    record.deepSleep || '',
+    record.lightSleep || '',
+    record.remSleep || '',
+    record.qualityScore || '',
+    record.activities?.map(a => a.activityType).join('、') || '',
+    record.environment?.temperature || '',
+    record.awakeCount || ''
+  ])
+  
+  const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n')
+  const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `睡眠记录_${date}.csv`
+  link.click()
+  URL.revokeObjectURL(url)
+  ElMessage.success('CSV 导出成功')
+}
+
 onMounted(() => {
   loadData()
   window.addEventListener('resize', handleResize)
@@ -440,10 +529,17 @@ onUnmounted(() => {
 
 <style lang="scss" scoped>
 .analysis-page {
-  .page-title {
-    font-size: $font-size-xl;
-    color: $text-primary;
+  .page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
     margin-bottom: $spacing-lg;
+    
+    .page-title {
+      font-size: $font-size-xl;
+      color: $text-primary;
+      margin: 0;
+    }
   }
 }
 
